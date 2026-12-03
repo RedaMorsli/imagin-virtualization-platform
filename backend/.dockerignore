@@ -1,0 +1,13 @@
+# Local virtualenvs (may contain symlinks the Docker build context can't follow)
+.venv/
+.wls-venv/
+venv/
+
+# Runtime and local state
+index.db
+index.db.wal
+.env
+.tmp.yaml
+__pycache__/
+*.pyc
+graphify-out/

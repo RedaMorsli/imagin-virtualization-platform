@@ -76,12 +76,12 @@ def _create_project(project_name: str, user_id: int):
     if existing:
         raise ValueError("Project already exists")
     
-    db.execute(
-        "INSERT INTO Projects (project_name) VALUES (?)",
+    # RETURNING gives the new id directly; reading the sequence afterwards
+    # with currval() is not reliable across DuckDB versions (2.x returns 0).
+    project_id = db.fetch_all(
+        "INSERT INTO Projects (project_name) VALUES (?) RETURNING project_id",
         params=[project_name]
-    )
-    
-    project_id = db.get_seq_last_val('seq_project_id')
+    )[0][0]
 
     db.execute(
         "INSERT INTO ProjectUsers (project_id, user_id, project_role_id) VALUES (?, ?, ?)",

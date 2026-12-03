@@ -92,7 +92,7 @@ Each row also shows the run's start time (`YYYY-MM-DD HH:MM`).
 
 You can launch the same experiment as many times as you like. Each run is independent, so you can compare runs, for example with different random client selections.
 
-Click the experiment's title bar to fold or unfold its card.
+Click the experiment's title bar to unfold or fold its card. Unfolding it loads the latest runs. While a run is **Provisioning** or **Running**, the list refreshes every 5 seconds until the run ends.
 
 ## Delete an experiment
 

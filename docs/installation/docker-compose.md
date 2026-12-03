@@ -107,16 +107,16 @@ git pull
 ./start.sh
 ```
 
-Data is kept across upgrades:
+Where the platform keeps its data:
 
 | Data | Location |
 |---|---|
-| Users, projects, infrastructure and experiment records | `backend/index.db` (DuckDB file inside the backend build context) |
+| Users, projects, infrastructure and experiment records | `/app/index.db` inside the `backend` container (DuckDB file) |
 | Uploaded files | `minio_data` Docker volume |
 | Cluster dashboard routes | `traefik/dynamic/endpoint-*.yaml` |
 
 !!! warning "Back up `index.db`"
-    The database lives in the backend image's working directory. Back it up before rebuilding: `docker cp backend:/app/index.db ./index.db.bak`.
+    The database lives in the backend container's working directory and is not on a volume, so recreating the container starts from an empty database. Back it up before rebuilding: `docker cp backend:/app/index.db ./index.db.bak`, then restore it afterwards with `docker cp ./index.db.bak backend:/app/index.db` and `docker restart backend`.
 
 ## Stopping
 

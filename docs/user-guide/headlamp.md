@@ -22,7 +22,12 @@ When it creates the cluster, the platform:
 
 ## Find the URL and the token
 
-The dashboard URL and token are stored with the cluster's provision. Retrieve them with the [REST API](../reference/api.md):
+In the **Infrastructures** list:
+
+- **Click the cluster card** to open the dashboard in a new tab.
+- Click :material-dots-vertical: › **Copy WebUI token** to copy the sign-in token.
+
+The URL and token are stored with the cluster's provision, so you can also get them from the [REST API](../reference/api.md):
 
 ```bash
 curl -s "https://imagin.example.edu/api/infra/fetch?project_id=1" \
@@ -43,7 +48,7 @@ curl -s "https://imagin.example.edu/api/infra/fetch?project_id=1" \
 
 ## Sign in to Headlamp
 
-1. Open the dashboard URL.
+1. Open the dashboard (click the cluster card).
 2. Paste the token into **ID token**.
 3. Click **Authenticate**.
 

@@ -8,7 +8,12 @@ var _runs_empty: Label
 var _runs_spinner: Node
 var _launch_btn: Button
 var _error_label: Label
-var _fetched := false
+var _expanded := false
+var _fetching := false
+var _refetch_pending := false
+var _poll_timer: Timer
+
+const POLL_INTERVAL_S := 5.0
 
 
 func setup(exp_data: Dictionary) -> void:
@@ -28,9 +33,15 @@ func _ready() -> void:
 
 	var foldable := FoldableContainer.new()
 	foldable.title    = experiment.get("experiment_name", "Experiment")
-	foldable.expanded = false
+	foldable.folded = true
 	foldable.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	foldable.folding_state_changed.connect(_on_fold_changed)
+	foldable.folding_changed.connect(_on_fold_changed)
+
+	_poll_timer = Timer.new()
+	_poll_timer.wait_time = POLL_INTERVAL_S
+	_poll_timer.one_shot = true
+	_poll_timer.timeout.connect(_on_poll_timeout)
+	add_child(_poll_timer)
 	margin.add_child(foldable)
 
 	var content := VBoxContainer.new()
@@ -110,25 +121,47 @@ func _add_row(parent: VBoxContainer, key: String, value: String) -> void:
 # ── Fold toggle ───────────────────────────────────────────────────────────────
 
 func _on_fold_changed(is_folded: bool) -> void:
-	if not is_folded and not _fetched:
+	_expanded = not is_folded
+	if _expanded:
 		_fetch_runs()
+	else:
+		_poll_timer.stop()
+
+
+func _on_poll_timeout() -> void:
+	if _expanded:
+		_fetch_runs(false)
 
 
 # ── Runs fetch ────────────────────────────────────────────────────────────────
 
-func _fetch_runs() -> void:
-	_fetched = true
-	_runs_spinner.show()
+## Reloads the run list. While a run is still provisioning or running and the
+## card is expanded, it polls again every POLL_INTERVAL_S seconds.
+func _fetch_runs(show_spinner := true) -> void:
+	if _fetching:
+		_refetch_pending = true
+		return
+	_fetching = true
+	_refetch_pending = false
+	_poll_timer.stop()
+	if show_spinner:
+		_runs_spinner.show()
 	_runs_empty.hide()
-	for c in _runs_list.get_children():
-		c.queue_free()
 
 	var response = await Http.send_request(
 		API.fetch_runs_url + "?experiment_id=" + str(experiment["experiment_id"]),
 		Auth.HTTP_HEADER,
 		HTTPClient.METHOD_GET,
 	)
+	_fetching = false
 	_runs_spinner.hide()
+	if not is_inside_tree():
+		return
+	if _refetch_pending:
+		_fetch_runs(false)
+		return
+	for c in _runs_list.get_children():
+		c.queue_free()
 
 	if not response or not response.is_successful():
 		_runs_empty.text = response.get_error() if response else "FETCH_FAILED"
@@ -141,8 +174,13 @@ func _fetch_runs() -> void:
 		_runs_empty.show()
 		return
 
+	var active := false
 	for run in runs:
 		_add_run_row(run)
+		if run.get("status", "") in ["provisioning", "running"]:
+			active = true
+	if active and _expanded:
+		_poll_timer.start()
 
 
 func _add_run_row(run: Dictionary) -> void:
@@ -201,7 +239,6 @@ func _on_launch_pressed() -> void:
 		return
 
 	# Re-fetch runs to show the new provisioning entry
-	_fetched = false
 	_fetch_runs()
 
 

@@ -13,8 +13,7 @@ Each card shows:
 | *n / m* Nodes | Ready nodes / total nodes. |
 | :material-dots-vertical: | Actions menu. |
 
-!!! note
-    The project's [registries](registries.md) also appear in this list, shown as *Stopped · 0 / 0 Nodes*. This is expected: a registry has no nodes.
+Click a cluster card to open its [Headlamp dashboard](headlamp.md), if the cluster has one.
 
 ## Create a cluster
 
@@ -28,7 +27,7 @@ Each card shows:
     | **Number of nodes** | Total nodes: 1 control-plane (server) node plus *n − 1* worker (agent) nodes. |
     | **Registry** | Optional. A project [registry](registries.md) the cluster can pull images from. |
 
-3. Under **Provisions**, tick the services to install once the cluster is up:
+3. Under **Provisions**, tick the services to install once the cluster is up. Unticked services are not installed:
 
     | Provision | What it installs |
     |---|---|
@@ -52,7 +51,7 @@ Click :material-dots-vertical: on a cluster card:
 | Action | Effect |
 |---|---|
 | **Copy kubeconfig** | Copies the cluster's kubeconfig to your clipboard. |
-| **Copy WebUI token** | Meant to copy the Headlamp sign-in token. In the current version it copies nothing for clusters created with the Headlamp provision; get the token as described in [Headlamp](headlamp.md#find-the-url-and-the-token). |
+| **Copy WebUI token** | Copies the [Headlamp](headlamp.md) sign-in token to your clipboard. Does nothing if the cluster has no Headlamp provision. |
 | **Delete** | Removes the provisions and their routes, then deletes the cluster and all its nodes. **This cannot be undone.** |
 
 ### Use `kubectl` with the kubeconfig

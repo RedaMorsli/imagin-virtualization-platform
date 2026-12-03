@@ -60,12 +60,10 @@ def _post_function(user_id: int, var: str, ):
     if existing:
         raise ValueError("Thing already exists")
     
-    db.execute(
-        "INSERT INTO Table (name) VALUES (?)",
+    id = db.fetch_all(
+        "INSERT INTO Table (name) VALUES (?) RETURNING id",
         params=[var]
-    )
-    
-    id = db.get_seq_last_val('seq')
+    )[0][0]
 
     
     return {

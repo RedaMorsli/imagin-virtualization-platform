@@ -9,7 +9,7 @@ func instanciate_items(fetched_data) -> Array[ItemCard]:
 	var items: Array[ItemCard]
 	Context.registries.clear()
 	for r in registries:
-		var registry: Infra = Infra.new.callv(r.values())
+		var registry := Infra.from_dict(r)
 		Context.registries.append(registry)
 		var item: ItemCard = ItemCard.instanciate()
 		item.title = registry.infra_config.name

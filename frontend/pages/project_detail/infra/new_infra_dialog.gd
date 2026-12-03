@@ -13,7 +13,13 @@ extends DialogScene
 @onready var provision_container: GridContainer = %ProvisionContainer
 
 
+@onready var cancel_button: Button = $CenterContainer/Panel/Container/VBoxContainer/Buttons/CancelButton
+@onready var close_button: Button = $CenterContainer/Panel/Container/Button
+
+
 func _ready() -> void:
+	cancel_button.pressed.connect(queue_free)
+	close_button.pressed.connect(queue_free)
 	for registry in Context.registries:
 		registry_option.add_item(registry.infra_config.name)
 
@@ -35,7 +41,8 @@ func get_data() -> Dictionary:
 func _get_provisions() -> Array:
 	var provisions := []
 	for provision: ProvisionCard in provision_container.get_children():
-		provisions.append(provision.get_data())
+		if provision.is_selected():
+			provisions.append(provision.get_data())
 	return provisions
 
 
@@ -43,7 +50,6 @@ func _on_create_button_pressed() -> void:
 	buttons.hide()
 	error_label.hide()
 	loading_spinner.show()
-	var data = get_data()
 	var response = await Http.send_request(
 		API.create_infra_url,
 		Auth.HTTP_HEADER,

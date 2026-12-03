@@ -9,7 +9,10 @@ func instanciate_items(fetched_data) -> Array[ItemCard]:
 	var infras = fetched_data['infras']
 	var items: Array[ItemCard]
 	for i in infras:
-		var infra: Infra = Infra.new.callv(i.values())
+		var infra := Infra.from_dict(i)
+		# Registries have their own tab; only clusters belong here.
+		if infra.infra_type != "cluster":
+			continue
 		var item: ClusterCard = ClusterCardScene.instantiate()
 		item.cluster_deleted.connect(_on_cluster_deleted)
 		item.item = infra

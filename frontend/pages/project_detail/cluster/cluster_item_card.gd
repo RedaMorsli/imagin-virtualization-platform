@@ -47,8 +47,9 @@ func _on_option_pressed(idx: int):
 				return
 			DisplayServer.clipboard_set(response.get_data()['kubeconfig'])
 		1: # Copy headlamp token
-			if infra.infra_config.has("web_ui_token"):
-				DisplayServer.clipboard_set(infra.infra_config['web_ui_token'])
+			var token := infra.get_web_ui_token()
+			if token != "":
+				DisplayServer.clipboard_set(token)
 		2: # Delete
 			var response = await Http.send_request(
 				API.delete_infra_url,
@@ -67,10 +68,6 @@ func _on_option_pressed(idx: int):
 
 
 func _on_item_pressed(item: ItemCard) -> void:
-	var web_ui_url = str(infra.infra_config.get("web_ui_url", "")).strip_edges()
+	var web_ui_url := infra.get_web_ui_url()
 	if web_ui_url != "":
 		OS.shell_open(web_ui_url)
-		return
-	if infra.infra_config.has("web_ui_port"):
-		OS.shell_open("http://localhost:" + str(int(infra.infra_config['web_ui_port'])))
-	

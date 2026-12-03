@@ -11,6 +11,7 @@ extends PanelContainer
 @onready var icon_texture: TextureRect = %IconTexture
 @onready var title_label: Label = %Title
 @onready var description_label: Label = %Description
+@onready var check_box: CheckBox = $MarginContainer/HBoxContainer/CheckBox
 
 
 func _ready() -> void:
@@ -24,3 +25,7 @@ func get_data() -> Dictionary:
 		'type': type,
 		'config': config
 	}
+
+
+func is_selected() -> bool:
+	return check_box.button_pressed
