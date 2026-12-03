@@ -117,3 +117,13 @@ Once the host kernel is ready, create the infra via `POST /api/infra/create`:
 ```
 
 Returns `200 OK` once `helm install --wait` completes (~5–7 min). The free5gc web console URL is exposed at `provisions[].state.web_console.url` in `GET /api/infra/fetch`.
+
+## User documentation
+
+The user guide is a [Material for MkDocs](https://squidfunk.github.io/mkdocs-material/) site in [`docs/`](docs/) (configuration in [`mkdocs.yml`](mkdocs.yml)).
+
+```bash
+pip install -r docs/requirements.txt
+mkdocs serve          # live preview on http://127.0.0.1:8000
+mkdocs build          # static site in ./site
+```
