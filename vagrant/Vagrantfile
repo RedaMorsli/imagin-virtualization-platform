@@ -1,0 +1,82 @@
+# -*- mode: ruby -*-
+# vi: set ft=ruby :
+
+# Vagrantfile for the imagin-virtualization-platform.
+# Spins up a lightweight Ubuntu 22.04 VM, installs Docker + Compose,
+# mounts the project at /imagin, generates a self-signed TLS cert
+# and starts the platform via docker compose.
+
+PROJECT_ROOT = File.expand_path("..", __dir__)
+
+# Domain the frontend/Traefik will serve on. Add the matching entry to
+# your host /etc/hosts (Windows: C:\Windows\System32\drivers\etc\hosts):
+#   127.0.0.1   imagin.local
+DOMAIN_NAME = ENV["IMAGIN_DOMAIN"] || "imagin.local"
+
+# Host ports — forwarded from the VM. Pick non-privileged ports so the
+# Vagrantfile works without elevation on the host.
+HOST_HTTP_PORT  = (ENV["IMAGIN_HTTP_PORT"]  || 8080).to_i
+HOST_HTTPS_PORT = (ENV["IMAGIN_HTTPS_PORT"] || 8443).to_i
+
+# VM resources. The platform builds several images (backend with helm,
+# frontend, fl_workers, minio, traefik) so we need a bit of headroom.
+VM_CPUS   = (ENV["IMAGIN_VM_CPUS"]   || 2).to_i
+VM_MEMORY = (ENV["IMAGIN_VM_MEMORY"] || 4096).to_i
+
+Vagrant.configure("2") do |config|
+  config.vm.box = "bento/ubuntu-22.04"
+  config.vm.hostname = "imagin"
+
+  # Traefik entrypoints from docker-compose.yaml: 80 (redirect) and 443 (TLS).
+  config.vm.network "forwarded_port", guest: 80,  host: HOST_HTTP_PORT,  auto_correct: true
+  config.vm.network "forwarded_port", guest: 443, host: HOST_HTTPS_PORT, auto_correct: true
+
+  # Private network so the platform can also be reached by IP if the user
+  # prefers not to edit /etc/hosts.
+  config.vm.network "private_network", ip: "192.168.56.10"
+
+  # Mount the whole repo (one level up — Vagrantfile lives in ./vagrant)
+  # at /imagin inside the VM. start.sh / docker compose run from there.
+  config.vm.synced_folder PROJECT_ROOT, "/imagin"
+  # Disable the default /vagrant share to keep the layout obvious.
+  config.vm.synced_folder ".", "/vagrant", disabled: true
+
+  config.vm.provider "virtualbox" do |vb|
+    vb.name   = "imagin-platform"
+    vb.cpus   = VM_CPUS
+    vb.memory = VM_MEMORY
+    # Faster network I/O for image pulls / compose builds.
+    vb.customize ["modifyvm", :id, "--nictype1", "virtio"]
+    vb.customize ["modifyvm", :id, "--nictype2", "virtio"]
+  end
+
+  config.vm.provision "shell",
+    path: "provision.sh",
+    env: {
+      "DOMAIN_NAME"     => DOMAIN_NAME,
+      "HOST_HTTP_PORT"  => HOST_HTTP_PORT.to_s,
+      "HOST_HTTPS_PORT" => HOST_HTTPS_PORT.to_s,
+    }
+
+  config.vm.post_up_message = <<~MSG
+    ============================================================
+    imagin-virtualization-platform is starting inside the VM.
+
+    Access (after provisioning finishes):
+      https://#{DOMAIN_NAME}:#{HOST_HTTPS_PORT}/
+      https://192.168.56.10/                  (private network)
+
+    First time only — add to your host hosts file:
+      127.0.0.1   #{DOMAIN_NAME}
+      (Windows: C:\\Windows\\System32\\drivers\\etc\\hosts)
+
+    The TLS cert is self-signed, so expect a browser warning.
+
+    Useful commands:
+      vagrant ssh
+      vagrant ssh -c 'cd /imagin && sudo docker compose ps'
+      vagrant ssh -c 'cd /imagin && sudo docker compose logs -f'
+      vagrant reload --provision   # re-run provisioning
+    ============================================================
+  MSG
+end
