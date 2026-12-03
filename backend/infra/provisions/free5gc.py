@@ -8,7 +8,11 @@ web console through Traefik.
 Operational caveats:
     * Requires the `gtp5g` kernel module to be loaded on the Docker host running
       K3D. Linux only — does not work on Docker Desktop.
-    * Requires Multus CNI in the cluster; auto-applied here if absent.
+    * Requires Multus CNI in the cluster; auto-applied here if absent (using the
+      "thick" daemonset variant patched for k3s CNI paths).
+    * Requires the macvlan/ipvlan/static/tuning CNI reference plugins on every
+      node — k3s does not bundle them, so a one-shot installer DaemonSet copies
+      them into /var/lib/rancher/k3s/data/current/bin/ before Multus comes up.
     * The helm CLI must be present in the backend container.
 
 Provision config keys:
@@ -30,6 +34,7 @@ State persisted on the provision entry:
 import os
 import subprocess
 import tempfile
+import time
 
 import yaml
 from kubernetes import client
@@ -43,9 +48,24 @@ TOWARDS5GS_REPO_NAME = "towards5gs"
 TOWARDS5GS_REPO_URL = "https://raw.githubusercontent.com/Orange-OpenSource/towards5gs-helm/main/repo/"
 MULTUS_DAEMONSET_URL = (
     "https://raw.githubusercontent.com/k8snetworkplumbingwg/multus-cni/master/"
-    "deployments/multus-daemonset.yml"
+    "deployments/multus-daemonset-thick.yml"
 )
 MULTUS_DAEMONSET_NAME = "kube-multus-ds"
+
+# k3s reads CNI conf and plugin binaries from non-standard paths; multus must
+# write into these for its config to be picked up by the kubelet on K3D nodes.
+K3S_CNI_CONF_DIR = "/var/lib/rancher/k3s/agent/etc/cni/net.d"
+K3S_CNI_BIN_DIR = "/var/lib/rancher/k3s/data/current/bin"
+
+# k3s ships only flannel/bridge/host-local/portmap/loopback/bandwidth in its
+# bundled CNI bin dir. The towards5gs NetworkAttachmentDefinitions delegate to
+# macvlan + static (chained), so we install the missing reference plugins on
+# every node via a one-shot DaemonSet before Multus comes up.
+CNI_PLUGINS_VERSION = "v1.5.1"
+CNI_INSTALLER_DAEMONSET_NAME = "cni-plugins-installer"
+CNI_INSTALLER_NAMESPACE = "kube-system"
+CNI_REQUIRED_PLUGINS = ("macvlan", "ipvlan", "static", "tuning")
+DAEMONSET_READY_TIMEOUT_SECONDS = 180
 
 DEFAULT_NAMESPACE = "free5gc"
 DEFAULT_FREE5GC_CHART_VERSION = "1.1.7"
@@ -72,6 +92,146 @@ def _ensure_helm_repo() -> None:
     _run_helm_command(["helm", "repo", "update", TOWARDS5GS_REPO_NAME], "helm repo update")
 
 
+def _build_cni_installer_manifest() -> dict:
+    plugins = " ".join(CNI_REQUIRED_PLUGINS)
+    install_script = (
+        "set -e\n"
+        f"REQUIRED='{plugins}'\n"
+        "MISSING=''\n"
+        "for plugin in $REQUIRED; do\n"
+        "  [ -x /host/cni-bin/$plugin ] || MISSING=\"$MISSING $plugin\"\n"
+        "done\n"
+        "if [ -z \"$MISSING\" ]; then\n"
+        "  echo 'CNI plugins already installed'\n"
+        "  exec sleep infinity\n"
+        "fi\n"
+        "case $(uname -m) in\n"
+        "  x86_64) ARCH=amd64 ;;\n"
+        "  aarch64) ARCH=arm64 ;;\n"
+        "  *) echo \"Unsupported arch: $(uname -m)\"; exit 1 ;;\n"
+        "esac\n"
+        f"URL=\"https://github.com/containernetworking/plugins/releases/download/{CNI_PLUGINS_VERSION}/cni-plugins-linux-${{ARCH}}-{CNI_PLUGINS_VERSION}.tgz\"\n"
+        "echo \"Installing CNI plugins from $URL into /host/cni-bin (missing:$MISSING)\"\n"
+        "wget -q -O /tmp/cni.tgz \"$URL\"\n"
+        "tar -xzf /tmp/cni.tgz -C /host/cni-bin $REQUIRED\n"
+        "echo 'CNI plugins installed'\n"
+        "exec sleep infinity\n"
+    )
+    return {
+        "apiVersion": "apps/v1",
+        "kind": "DaemonSet",
+        "metadata": {
+            "name": CNI_INSTALLER_DAEMONSET_NAME,
+            "namespace": CNI_INSTALLER_NAMESPACE,
+            "labels": {"app": CNI_INSTALLER_DAEMONSET_NAME},
+        },
+        "spec": {
+            "selector": {"matchLabels": {"app": CNI_INSTALLER_DAEMONSET_NAME}},
+            "template": {
+                "metadata": {"labels": {"app": CNI_INSTALLER_DAEMONSET_NAME}},
+                "spec": {
+                    "hostNetwork": True,
+                    "tolerations": [{"operator": "Exists"}],
+                    "containers": [
+                        {
+                            "name": "installer",
+                            "image": "alpine:3.19",
+                            "command": ["sh", "-c", install_script],
+                            "volumeMounts": [
+                                {"name": "cni-bin", "mountPath": "/host/cni-bin"}
+                            ],
+                            "resources": {
+                                "requests": {"cpu": "10m", "memory": "16Mi"},
+                                "limits": {"memory": "64Mi"},
+                            },
+                        }
+                    ],
+                    "volumes": [
+                        {
+                            "name": "cni-bin",
+                            "hostPath": {
+                                "path": K3S_CNI_BIN_DIR,
+                                "type": "DirectoryOrCreate",
+                            },
+                        }
+                    ],
+                },
+            },
+        },
+    }
+
+
+def _wait_for_daemonset_ready(name: str, namespace: str, timeout: int) -> None:
+    apps_api = client.AppsV1Api()
+    deadline = time.time() + timeout
+    last_status = "unknown"
+    while time.time() < deadline:
+        try:
+            ds = apps_api.read_namespaced_daemon_set(name, namespace)
+        except client.ApiException as exc:
+            if exc.status != 404:
+                raise
+            time.sleep(2)
+            continue
+        status = ds.status or client.V1DaemonSetStatus()
+        desired = status.desired_number_scheduled or 0
+        ready = status.number_ready or 0
+        if desired > 0 and ready >= desired:
+            return
+        last_status = f"desired={desired} ready={ready}"
+        time.sleep(2)
+    raise RuntimeError(
+        f"DaemonSet {namespace}/{name} not ready after {timeout}s ({last_status})"
+    )
+
+
+def _ensure_cni_plugins_installed(context: str) -> None:
+    try:
+        k8s._load_kube_config(context)
+    except ConfigException as exc:
+        raise RuntimeError(f"failed to load kubeconfig for context '{context}'") from exc
+
+    apps_api = client.AppsV1Api()
+    try:
+        apps_api.read_namespaced_daemon_set(
+            CNI_INSTALLER_DAEMONSET_NAME, CNI_INSTALLER_NAMESPACE
+        )
+        ds_exists = True
+    except client.ApiException as exc:
+        if exc.status != 404:
+            raise RuntimeError(
+                f"failed to inspect daemonset {CNI_INSTALLER_NAMESPACE}/{CNI_INSTALLER_DAEMONSET_NAME}"
+            ) from exc
+        ds_exists = False
+
+    if not ds_exists:
+        k8s.apply_manifest(context, _build_cni_installer_manifest())
+
+    _wait_for_daemonset_ready(
+        CNI_INSTALLER_DAEMONSET_NAME,
+        CNI_INSTALLER_NAMESPACE,
+        DAEMONSET_READY_TIMEOUT_SECONDS,
+    )
+
+
+def _patch_multus_for_k3s(manifest: dict) -> None:
+    """Rewrite the kube-multus-ds DaemonSet's hostPath volumes so they point at
+    the k3s CNI directories. No-op for any other manifest kind."""
+    if manifest.get("kind") != "DaemonSet":
+        return
+    name = (manifest.get("metadata") or {}).get("name") or ""
+    if not name.startswith("kube-multus"):
+        return
+
+    pod_spec = (manifest.get("spec") or {}).get("template", {}).get("spec", {})
+    for volume in pod_spec.get("volumes") or []:
+        host_path = (volume.get("hostPath") or {}).get("path")
+        if host_path == "/etc/cni/net.d":
+            volume["hostPath"]["path"] = K3S_CNI_CONF_DIR
+        elif host_path == "/opt/cni/bin":
+            volume["hostPath"]["path"] = K3S_CNI_BIN_DIR
+
+
 def _ensure_multus_installed(context: str) -> None:
     try:
         k8s._load_kube_config(context)
@@ -88,7 +248,15 @@ def _ensure_multus_installed(context: str) -> None:
         if (ds.metadata.name or "").startswith("kube-multus") or ds.metadata.name == MULTUS_DAEMONSET_NAME:
             return
 
-    k8s.apply_manifest_from_url(context, MULTUS_DAEMONSET_URL)
+    import urllib.request
+    with urllib.request.urlopen(MULTUS_DAEMONSET_URL) as resp:
+        content = resp.read().decode("utf-8")
+
+    for manifest in yaml.safe_load_all(content):
+        if not manifest:
+            continue
+        _patch_multus_for_k3s(manifest)
+        k8s.apply_manifest(context, manifest)
 
 
 def _helm_install(
@@ -182,6 +350,7 @@ def provision(context: str, infra_config: dict, provision_config: dict) -> dict:
     expose_web_console = provision_config.get("web_console", True) is True
 
     _ensure_helm_repo()
+    _ensure_cni_plugins_installed(context)
     _ensure_multus_installed(context)
 
     _helm_install(

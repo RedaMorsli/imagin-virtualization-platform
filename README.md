@@ -96,7 +96,8 @@ The default WSL2 kernel does not include `gtp5g`. Build a custom WSL2 kernel tha
 
 ### Cluster requirements (handled automatically)
 
-- **Multus CNI** — auto-applied by the provisioner if absent (free5gc needs multiple network interfaces per pod).
+- **Multus CNI** — auto-applied by the provisioner if absent (free5gc needs multiple network interfaces per pod). The provisioner uses the "thick" daemonset variant with `hostPath` volumes patched to k3s' CNI directories (`/var/lib/rancher/k3s/agent/etc/cni/net.d` + `/var/lib/rancher/k3s/data/current/bin`).
+- **CNI reference plugins (`macvlan`, `ipvlan`, `static`, `tuning`)** — k3s ships only its own subset, so the provisioner runs a one-shot installer DaemonSet that copies the upstream `cni-plugins` binaries onto every node before Multus comes up. Required by the towards5gs `NetworkAttachmentDefinitions` (N3/N4 use macvlan + static IPAM).
 - **NodePort for the web console** — the provisioner appends the configured `web_console_port` (default `30500`) to the K3D cluster's port mapping before cluster creation.
 - **`helm` CLI** — installed in the backend image by the Dockerfile.
 
